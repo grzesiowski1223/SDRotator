@@ -12,7 +12,7 @@ Satellite Dish mount using ESP32-S3 Devboard
   
 # ToDos
 - [ ] Motor control
-- [ ] Reliable satellite Tracking
+- [ ] Gpredict/SatDump compatibility
 - [ ] Calibration
 - [ ] Updating TLE data via WiFi
 - [ ] Maybe some kind of webgui or sum?
