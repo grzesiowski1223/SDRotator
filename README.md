@@ -17,7 +17,7 @@ Satellite Dish mount using ESP32-S3 Devboard
 - [ ] Updating TLE data via WiFi
 - [ ] Maybe some kind of webgui or sum?
 - [ ] Add compatibility for small 128x64 oled screens
-- [ ] Add switch if satellite is visible
+- [ ] Add check if satellite is visible
 
 # Mount contains hardware
 - 2x Nema 17 rotors
