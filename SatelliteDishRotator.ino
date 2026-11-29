@@ -20,9 +20,10 @@ const int daylightOffset_sec = 3600;
 
 static int mode = 0; // 0 - Normal Operational, 1 - Maintenance mode, 2 - (Planned) SatNOGS może coś kiedyś wymyśle czy coś, 3 - Safe mode (more for debbuging setting it makes the safemode loop)
 bool isThrottled = false;
+bool cliEnabled = false;
 
 void calibrateExpert() {
-  // niepojem, trzeba czekać po silniczki
+  // niepojem, trzeba czekać na silniczki
 }
 
 void maintenanceMode() {
@@ -64,12 +65,13 @@ void syncTimeNTP() {
     Serial.println(now);
   } else {
     Serial.println("\nNTP sync timed out.");
+    Serial.println(WiFi.localIP());
   }
 }
 
 bool safePowerApplied = false;
 
-void applySafePower() {
+void applyThrottlePower() {
   float temp_c = temperatureRead();
   if (safePowerApplied) return; // Already applied, do not repeat in loop()
 
@@ -98,7 +100,7 @@ void safeMode() {
     Serial.println("\nEntering Safe Mode...\n");
     announced = true;
   }
-  applySafePower();
+  applyThrottlePower();
 }
 
 void throttleProtection() {
@@ -110,7 +112,7 @@ void throttleProtection() {
   } else if (temp_c <= 60.00 && isThrottled) {
     Serial.println("CPU cooled down. Exiting thermal throttle.");
     isThrottled = false;
-    if (mode != 3) {
+    if (mode != 3) {    Serial.println(WiFi.localIP());
       restoreNormalPower();
     }
   }
@@ -133,6 +135,7 @@ void sateliteTrack() {
   //Serial << "UNIX Time: " << now << " | Az: " << sat.satAz << " st." << " | El: " << sat.satEl << " st." << " Current Target: " << satName << "     [\/] CPU Temp: " << temp_c << " °C" << endl;
 }
 
+// TODO: Refactor WiFi code, I feel like it can be done better
 void connectWiFiWithReset() {
   WiFi.onEvent(onWiFiEvent);
   WiFi.persistent(false);
@@ -165,47 +168,82 @@ void connectWiFiWithReset() {
     Serial.println(WiFi.status());
   }
 }
+// ------------------------------------------------------------------------------
+
+String cliBuffer = "";
 
 void printPrompt() {
-  Serial << "SDR>" << endl;
+  Serial.print("\rCLI> ");
 }
 
 void commandUserInterface() {
-  if (Serial.available() == 0) {
+  if (!cliEnabled || Serial.available() == 0) {
     return;
   }
 
-  // Only read a full line once a newline is present to avoid timeout stalls
-  String command = Serial.readStringUntil('\n');
-  command.trim();
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
 
-  if (command.length() == 0) {
-    return;
-  }
+    if (c == '\r' || c == '\n') {
+      Serial.print("\r\n");
+      String command = cliBuffer;
+      cliBuffer = "";
+      command.trim();
 
-  Serial << "SDR>" << command << endl;
+      if (command.length() == 0) {
+        printPrompt();
+        return;
+      }
 
-  if (command == "?") {
-    Serial.println("List of usable commands:");
-    Serial.println("  ?         - shows this command list");
-    Serial.println("  telemetry - shows UNIX time, Azimuth, Elevation, target satellite, and ESP32-S3 CPU temp");
-    printPrompt();
-  } 
-  else if (command == "telemetry") {
-    float temp_c = temperatureRead();
-    time_t currentUnixTime = time(nullptr);
+      if (command == "?") {
+        Serial.println("List of usable commands:");
+        Serial.println("  ?         - shows this command list");
+        Serial.println("  telemetry - shows UNIX time, Azimuth, Elevation, target satellite, and ESP32-S3 CPU temp");
+        Serial.println("  mset - set operating modes for guidance check documentation");
+        Serial.println("  calibrate - calibrate the rotors (User mode calibration)"); // planned 
+        if (mode == 1) {
+          Serial.println("List of usable Maintainance commands");
+          Serial.println("  powercalibrate - calibrate the rotors (Super user mode calibration)"); // 
+          Serial.println("  disablerotors - disables any rotor movement");                         // planned commands
+          Serial.println("  enablerotors - enables any rotor movement");                           // 
+        }
+        printPrompt();
+      } else if (command == "telemetry") {
+        float temp_c = temperatureRead();
+        time_t currentUnixTime = time(nullptr);
 
-    Serial << "UNIX Time: " << static_cast<long>(currentUnixTime)<< " | Az: " << sat.satAz << " deg" << " | El: " << sat.satEl << " deg" << " | Current Target: " << satName << " | CPU Temp: " << temp_c << " C" << endl;
+        Serial << "UNIX Time: " << static_cast<long long>(currentUnixTime)<< " | Az: " << sat.satAz << " deg"<< " | El: " << sat.satEl << " deg" << " | Current Target: " << satName << " | CPU Temp: " << temp_c << " C" << endl;
 
-    if (currentUnixTime < 1700000000) {
-      Serial.println("Warning: System clock may not be NTP-synced yet.");
+        if (currentUnixTime < 1700000000) {
+          Serial.println("Warning: System clock may not be NTP-synced yet.");
+        }
+
+        printPrompt();
+      } else if (command == "mset") {
+        // todo
+      } else {
+        Serial << "Unknown command: " << command << endl;
+        printPrompt();
+      }
+      return;
     }
 
-    printPrompt();
-  } 
-  else {
-    Serial << "Unknown command: " << command << endl;
-    printPrompt();
+    if (c == 8 || c == 127) {
+      if (cliBuffer.length() > 0) {
+        cliBuffer.remove(cliBuffer.length() - 1);
+        Serial.print("\b \b");
+      }
+      continue;
+    }
+
+    if (static_cast<unsigned char>(c) < 32 && c != '\t') {
+      continue;
+    }
+
+    if (cliBuffer.length() < 128) {
+      cliBuffer += c;
+      Serial.print(c);
+    }
   }
 }
 
@@ -214,6 +252,7 @@ void setup() {
   delay(500);
 
   connectWiFiWithReset();
+  cliEnabled = true;
 
   sat.site(LAT, LONG, ALT); //set site latitude[°], longitude[°] and altitude[m]
   sat.init(satName, tleLine1, tleLine2);
